@@ -59,9 +59,10 @@ class ExperienceAPITest(APITestCase):
         for user in (None, self.member):
             with self.subTest(user=user):
                 self.client.force_authenticate(user=user)
+                expected = status.HTTP_401_UNAUTHORIZED if user is None else status.HTTP_403_FORBIDDEN
                 self.assertEqual(
                     self.client.post(self.list_url, self.payload, format="json").status_code,
-                    status.HTTP_403_FORBIDDEN,
+                    expected,
                 )
                 self.assertEqual(
                     self.client.put(self.detail_url, self.payload, format="json").status_code,
@@ -118,6 +119,27 @@ class ExperienceAPITest(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
         self.assertEqual(response.content, b"")
         self.assertFalse(Experience.objects.filter(pk=created.id).exists())
+
+    def test_token_can_create_until_logout(self):
+        login = self.client.post(reverse("api:auth-token"), {
+            "username": "owner", "password": "test-password",
+        }, format="json")
+        self.assertEqual(login.status_code, status.HTTP_200_OK)
+        authorization = f"Token {login.data['token']}"
+        response = self.client.post(
+            self.list_url, self.payload, format="json", HTTP_AUTHORIZATION=authorization,
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        public_list = self.client.get(self.list_url)
+        self.assertIn(response.data["id"], [item["id"] for item in public_list.data])
+
+        logout = self.client.post(reverse("api:auth-logout"), HTTP_AUTHORIZATION=authorization)
+        self.assertEqual(logout.status_code, status.HTTP_204_NO_CONTENT)
+        response = self.client.post(
+            self.list_url, self.payload, format="json", HTTP_AUTHORIZATION=authorization,
+        )
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(Experience.objects.count(), 2)
 
     def test_invalid_input_does_not_change_data(self):
         self.client.force_authenticate(user=self.owner)
